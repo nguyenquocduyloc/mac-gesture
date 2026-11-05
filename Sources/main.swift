@@ -274,6 +274,21 @@ func setCustomSwipeShortcut(_ shortcut: CustomShortcut, for slot: SwipeSlot) {
 }
 
 func executeGestureAction(action: TapAction, slot: GestureSlot) {
+    if action == .searchGoogle {
+        searchSelectedTextWithGoogle(prepared: consumePreparedSearchCopy(for: slot.fingerCount))
+        return
+    }
+
+    if let prepared = preparedSearchCopy {
+        preparedSearchCopy = nil
+        let sameApp = NSWorkspace.shared.frontmostApplication?.processIdentifier == prepared.appPID
+        if action == .copySelection && sameApp {
+            // The speculative copy already produced the clipboard contents.
+            return
+        }
+        restorePreparedClipboard(prepared)
+    }
+
     if action == .customShortcut {
         customShortcut(for: slot).execute()
     } else {
@@ -282,6 +297,9 @@ func executeGestureAction(action: TapAction, slot: GestureSlot) {
 }
 
 func executeGestureAction(action: TapAction, swipeSlot: SwipeSlot) {
+    // A swipe supersedes any pending tap sequence; never reuse its copy.
+    discardPreparedSearchCopy()
+
     if action == .customShortcut {
         customSwipeShortcut(for: swipeSlot).execute()
     } else {
@@ -418,6 +436,12 @@ func swipeSummary(for fingerCount: Int) -> String? {
 }
 
 func executeSlotAction(_ slot: GestureSlot, respectMaster: Bool = true) {
+    var willExecute = false
+    defer {
+        // A skipped action must not leave a speculative copy on the clipboard.
+        if !willExecute { discardPreparedSearchCopy() }
+    }
+
     guard let gesture = gestureConfig(for: slot.fingerCount) else { return }
     if respectMaster && !gesture.sequenceEnabled { return }
     let action = gesture.action(for: slot.tapCount)
@@ -443,6 +467,7 @@ func executeSlotAction(_ slot: GestureSlot, respectMaster: Bool = true) {
     if debugMode {
         print("➡️ \(slot.fingerCount)F \(slot.tapCount)T → \(action.displayName)")
     }
+    willExecute = true
     executeGestureAction(action: action, slot: slot)
 }
 
@@ -493,6 +518,7 @@ func cancelSequence() {
     sequenceState.reset()
     activeSequenceFingerCount = nil
     sequenceSuspended = false
+    discardPreparedSearchCopy()
 }
 
 func scheduleSequenceFlush(after delay: TimeInterval) {
@@ -542,6 +568,10 @@ func handleSequenceTap(fingerCount: Int) {
         print("🖐 \(fingerCount)F tap #\(sequenceState.pendingCount) — waiting \(Int(multiTapWindow * 1000))ms")
     }
     scheduleSequenceFlush(after: multiTapWindow)
+
+    // Use the waiting window productively: if this tap could resolve to the
+    // search action, copy now so the action has nothing left to wait for.
+    prepareSearchCopyIfNeeded(for: fingerCount, pendingCount: sequenceState.pendingCount)
 }
 
 func suspendSequence() {
@@ -1108,33 +1138,158 @@ func openLinkUnderCursor(at point: CGPoint) {
     }
 }
 
-/// Copies the current selection (using ⌘C), restores the previous clipboard,
-/// then opens a Google search for the selected text in the default browser.
-/// When there is no non-empty text selection, opens the link under the cursor
-/// in a new foreground tab instead.
-func searchSelectedTextWithGoogle() {
-    let cursorPoint = CGEvent(source: nil)?.location
+// ============================================================================
+// MARK: - Prepared Search Copy
+// ============================================================================
+
+/// A speculative ⌘C started as soon as a search tap is registered. The
+/// multi-tap window that follows gives the copy time to finish, so by the
+/// time the action resolves the pasteboard already holds the selection.
+/// This avoids a fixed clipboard wait on the hot path without trusting AX
+/// selection state (Safari and Chromium do not expose web selections).
+struct PreparedSearchCopy {
+    let appPID: pid_t
+    let fingerCount: Int
+    let startedAt: TimeInterval
+    let changeCountBefore: Int
+    let previousItems: [NSPasteboardItem]
+}
+
+var preparedSearchCopy: PreparedSearchCopy?
+
+func snapshotPasteboardItems(_ pasteboard: NSPasteboard) -> [NSPasteboardItem] {
+    guard let items = pasteboard.pasteboardItems else { return [] }
+    return items.compactMap { item in
+        let copy = NSPasteboardItem()
+        var hasData = false
+        for type in item.types {
+            if let data = item.data(forType: type) {
+                copy.setData(data, forType: type)
+                hasData = true
+            }
+        }
+        return hasData ? copy : nil
+    }
+}
+
+func restorePasteboard(_ pasteboard: NSPasteboard, to items: [NSPasteboardItem]) {
+    pasteboard.clearContents()
+    if !items.isEmpty {
+        pasteboard.writeObjects(items as [NSPasteboardWriting])
+    }
+}
+
+/// Restore the clipboard only when the speculative copy actually replaced
+/// it. A no-selection copy leaves the pasteboard untouched.
+func restorePreparedClipboard(_ prepared: PreparedSearchCopy) {
+    let pasteboard = NSPasteboard.general
+    guard pasteboard.changeCount != prepared.changeCountBefore else { return }
+    restorePasteboard(pasteboard, to: prepared.previousItems)
+}
+
+func discardPreparedSearchCopy(keepClipboard: Bool = false) {
+    guard let prepared = preparedSearchCopy else { return }
+    preparedSearchCopy = nil
+    if !keepClipboard {
+        restorePreparedClipboard(prepared)
+    }
+}
+
+/// Starts a speculative copy when the tap that just finished could resolve
+/// to the search action. Runs while the multi-tap window is still open, so
+/// the copy completes before the action executes.
+func prepareSearchCopyIfNeeded(for fingerCount: Int, pendingCount: Int) {
+    guard preparedSearchCopy == nil else { return }
+    guard let gesture = gestureConfig(for: fingerCount), gesture.sequenceEnabled else { return }
+    if restrictFourFingerToBrowsers && fingerCount == 4 && !isBrowserFrontmost() { return }
+
+    let current = GestureSlot(fingerCount: fingerCount, tapCount: pendingCount)
+    var shouldPrepare = action(for: current) == .searchGoogle
+    if !shouldPrepare && pendingCount == 2 {
+        // A third tap may still resolve to search, and it fires immediately.
+        shouldPrepare = action(for: GestureSlot(fingerCount: fingerCount, tapCount: 3)) == .searchGoogle
+    }
+    guard shouldPrepare, let app = NSWorkspace.shared.frontmostApplication else { return }
 
     let pasteboard = NSPasteboard.general
-    let previousString = pasteboard.string(forType: .string)
-    let previousChangeCount = pasteboard.changeCount
-
+    preparedSearchCopy = PreparedSearchCopy(
+        appPID: app.processIdentifier,
+        fingerCount: fingerCount,
+        startedAt: nowUptime(),
+        changeCountBefore: pasteboard.changeCount,
+        previousItems: snapshotPasteboardItems(pasteboard)
+    )
     simulateKeyCombo(key: kVK_ANSI_C, flags: .maskCommand)
-    usleep(180_000)
+    if debugMode {
+        print("📋 Pre-copied selection for \(fingerCount)F \(pendingCount)T")
+    }
+}
 
-    let didCopy = pasteboard.changeCount != previousChangeCount
+/// Takes the prepared copy for this action, restoring the clipboard and
+/// returning nil when it is stale or belongs to another app.
+func consumePreparedSearchCopy(for fingerCount: Int) -> PreparedSearchCopy? {
+    guard let prepared = preparedSearchCopy else { return nil }
+    preparedSearchCopy = nil
+
+    guard prepared.fingerCount == fingerCount,
+          let app = NSWorkspace.shared.frontmostApplication,
+          app.processIdentifier == prepared.appPID,
+          nowUptime() - prepared.startedAt < 2.0 else {
+        restorePreparedClipboard(prepared)
+        return nil
+    }
+    return prepared
+}
+
+func waitForPasteboardChange(from changeCount: Int, timeout: TimeInterval) {
+    let pasteboard = NSPasteboard.general
+    let deadline = nowUptime() + timeout
+    while pasteboard.changeCount == changeCount, nowUptime() < deadline {
+        usleep(5_000)
+    }
+}
+
+/// Copies the current selection, restores the previous clipboard, then opens
+/// a Google search for the selected text in the default browser. When there
+/// is no non-empty text selection, opens the link under the cursor in a new
+/// foreground tab instead.
+///
+/// `prepared` is the speculative copy taken during the multi-tap window; when
+/// present the pasteboard is already populated, so there is no wait here.
+func searchSelectedTextWithGoogle(prepared: PreparedSearchCopy? = nil) {
+    let cursorPoint = CGEvent(source: nil)?.location
+    let pasteboard = NSPasteboard.general
+
+    let previousItems: [NSPasteboardItem]
+    let changeCountBefore: Int
+
+    if let prepared = prepared {
+        previousItems = prepared.previousItems
+        changeCountBefore = prepared.changeCountBefore
+        // Normally the multi-tap window has already elapsed. Poll the small
+        // remainder only when a third tap fired immediately; never wait
+        // longer than the old fixed path.
+        let age = nowUptime() - prepared.startedAt
+        if age < 0.25 {
+            waitForPasteboardChange(from: changeCountBefore, timeout: min(0.18, 0.25 - age))
+        }
+    } else {
+        previousItems = snapshotPasteboardItems(pasteboard)
+        changeCountBefore = pasteboard.changeCount
+        simulateKeyCombo(key: kVK_ANSI_C, flags: .maskCommand)
+        // Exit as soon as the copy lands; no-selection still waits the full
+        // timeout because there is nothing to observe.
+        waitForPasteboardChange(from: changeCountBefore, timeout: 0.18)
+    }
+
+    let didCopy = pasteboard.changeCount != changeCountBefore
     let selectedText = didCopy ? pasteboard.string(forType: .string) : nil
 
     // Restore whatever the user had on the clipboard before we copied. Only
-    // touch the pasteboard when ⌘C actually changed it; the no-selection path
-    // must not rewrite a clipboard the user did not replace.
+    // touch the pasteboard when the copy actually changed it; the
+    // no-selection path must not rewrite a clipboard the user did not replace.
     if didCopy {
-        if let previousString = previousString {
-            pasteboard.clearContents()
-            pasteboard.setString(previousString, forType: .string)
-        } else {
-            pasteboard.clearContents()
-        }
+        restorePasteboard(pasteboard, to: previousItems)
     }
 
     guard let text = selectedText?.trimmingCharacters(in: .whitespacesAndNewlines),
