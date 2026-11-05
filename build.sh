@@ -82,8 +82,17 @@ echo "📦 Step 2: Compiling Swift..."
 ARCH=$(uname -m)
 echo "   Architecture: ${ARCH}"
 
+EXTRA_SWIFT_FLAGS=""
+if [ "${GLOBAL_MODE:-0}" = "1" ]; then
+    EXTRA_SWIFT_FLAGS="-D GLOBAL_MODE"
+    echo "   Variant: Global (3F/4F/5F multi-tap active in every app)"
+else
+    echo "   Variant: Browser only (4F multi-tap active only in browsers)"
+fi
+
 swiftc \
     -O \
+    ${EXTRA_SWIFT_FLAGS} \
     -framework Cocoa \
     -framework ApplicationServices \
     -framework Carbon \
@@ -108,14 +117,27 @@ VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "${CONTE
 echo "   ✅ ${APP_BUNDLE}"
 
 # ==========================================
-# Step 4: Ad-hoc Code Sign
+# Step 4: Code Sign
 # ==========================================
 echo ""
-echo "🔏 Step 4: Ad-hoc code signing..."
+SIGN_IDENTITY="${MACGESTURE_SIGN_IDENTITY:-MacGesture Local Signing}"
+SIGN_KEYCHAIN="${HOME}/Library/Keychains/macgesture-signing.keychain-db"
+SIGN_KEYCHAIN_PASS="macgesture-local-signing"
 
-codesign --force --deep --sign - "${APP_BUNDLE}" 2>/dev/null && \
-    echo "   ✅ Signed (ad-hoc)" || \
-    echo "   ⚠️  Signing skipped (codesign not available)"
+if security find-identity -v -p codesigning 2>/dev/null | grep -q "${SIGN_IDENTITY}"; then
+    echo "🔏 Step 4: Code signing with \"${SIGN_IDENTITY}\"..."
+    if [ -f "${SIGN_KEYCHAIN}" ]; then
+        security unlock-keychain -p "${SIGN_KEYCHAIN_PASS}" "${SIGN_KEYCHAIN}" 2>/dev/null || true
+    fi
+    codesign --force --deep --sign "${SIGN_IDENTITY}" "${APP_BUNDLE}"
+    echo "   ✅ Signed (stable identity — Accessibility survives rebuilds)"
+else
+    echo "🔏 Step 4: Ad-hoc code signing..."
+    echo "   ⚠️  Run ./setup-signing.sh once to preserve Accessibility across builds."
+    codesign --force --deep --sign - "${APP_BUNDLE}" 2>/dev/null && \
+        echo "   ✅ Signed (ad-hoc)" || \
+        echo "   ⚠️  Signing skipped (codesign not available)"
+fi
 echo ""
 echo "========================================"
 echo "  ✅ Build successful! (v${VERSION})"

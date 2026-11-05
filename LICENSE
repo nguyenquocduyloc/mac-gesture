@@ -1,6 +1,14 @@
 MIT License
 
 Copyright (c) 2026 Mac Gesture Contributors
+  — original MacGesture codebase and existing features
+
+Copyright (c) 2026 Urcydo
+Copyright (c) 2026 DeepSeek V4.1 Flash (running on the OpenCode harness)
+  — multi-tap 3F/4F/5F extension, 3/4-finger vertical swipes, App Exposé,
+    slow-swipe/scroll suppression, momentum suppression, settings UI,
+    migration, self-tests, local signing and install tooling introduced in
+    v4.2.0–v4.5.2
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

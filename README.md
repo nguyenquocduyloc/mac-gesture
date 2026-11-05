@@ -30,29 +30,47 @@
 
 ## What It Does
 
-Mac Gesture maps **3-finger, 4-finger, and 5-finger trackpad taps** to configurable actions — each independently. Tap with 4 fingers to middle-click a link, 3 fingers to copy, 5 fingers to launch Spotlight. Or bind **any keyboard shortcut** you want: ⌘⇧S, ⌥F4, or whatever your apps support. Each gesture can use its own custom shortcut.
+Mac Gesture maps **3-finger, 4-finger, and 5-finger trackpad taps** to configurable actions — each independently. Each finger count supports up to **three consecutive taps** (`1T` / `2T` / `3T`), and every tap slot can run a different action. Tap with 4 fingers once for a new tab, twice to close a tab, three times to reopen it — or bind **any keyboard shortcut** you want: ⌘⇧S, ⌥F4, or whatever your apps support.
 
-All your existing swipe, pinch, and drag gestures continue working — Mac Gesture only triggers on quick taps, not holds or swipes.
+Version 4.3 added **4-finger vertical swipes**. Version 4.4 added **3-finger vertical swipes** in a matching `3F ↕` section: swipe up for Mission Control and down for App Exposé by default. Both swipe sections have independent Up/Down actions and their own master switch.
+
+Version 4.5 added slow-swipe support and optional **scroll blocking**: while 3 or 4 fingers are down, MacGesture can drop trackpad scroll events so a slow vertical swipe reaches Mission Control/App Exposé without scrolling the page first.
+
+Version 4.5.1 tightened the initial guard: the HID-level scroll tap plus a 30ms pre-roll catch scroll events from a very fast swipe. Version 4.5.2 also blocks the inertial **momentum scroll** that arrives after a fast swipe and lowers the minimum recognized movement duration to 10ms so one-frame flicks still register.
+
+All your existing pinch and drag gestures continue working. Swipes other than the configured 3/4-finger vertical gestures still pass through to macOS.
+
+Swipe actions trigger after the gesture finishes; they do not track your fingers frame-by-frame like a native trackpad gesture. Mission Control and App Exposé still use the standard macOS opening animation.
 
 ### Default Configuration
 
-| Gesture | Default Action | Customizable? |
+| Gesture | 1 tap (`1T`) | 2 taps (`2T`) | 3 taps (`3T`) |
+|---|---|---|---|
+| **3-finger** | Search Google / Open Link | Off | Off |
+| **4-finger** | New Tab | Close Tab | Reopen Closed Tab |
+| **5-finger** | Off | Off | Off |
+
+Vertical swipes have their own defaults:
+
+| Swipe | 3-finger | 4-finger |
 |---|---|---|
-| **3-finger tap** | Middle Click | ✅ Yes |
-| **4-finger tap** | Off | ✅ Yes |
-| **5-finger tap** | Off | ✅ Yes |
+| **↑ Up** | Mission Control | New Tab |
+| **↓ Down** | App Exposé | Close Tab |
+
+Every slot can be changed from the menu-bar panel, including a per-slot custom keyboard shortcut.
 
 ### Available Actions
 
-Each gesture can be mapped to any of these:
+Each tap slot and each 3/4-finger swipe direction can be mapped to any of these:
 
 | Category | Actions |
 |---|---|
 | **Mouse** | Middle Click · Right Click |
+| **Web** | Search Google / Open Link — search the selected text, or open the link under the cursor in a new tab |
 | **Browser** | Close Tab `⌘W` · New Tab `⌘T` · Reopen Closed Tab `⇧⌘T` · Refresh `⌘R` |
 | **Edit** | Copy `⌘C` · Paste `⌘V` · Undo `⌘Z` |
-| **System** | Mission Control · Launchpad · Spotlight `⌘Space` |
-| **Custom** | **Keyboard Shortcut** — bind any key combo (⌘⇧S, ⌥F4, etc.) to 3, 4, or 5 finger taps |
+| **System** | Mission Control · App Exposé · Launchpad · Spotlight `⌘Space` |
+| **Custom** | **Keyboard Shortcut** — bind any key combo (⌘⇧S, ⌥F4, etc.) to a specific 3F/4F/5F `1T`/`2T`/`3T` slot or 3F/4F swipe direction |
 | **Off** | Disabled (gesture passes through to macOS) |
 
 ### Tap vs Swipe Detection
@@ -66,10 +84,15 @@ Mac Gesture distinguishes taps from swipes/pinches using two filters:
 
 Real taps are 30–100ms with almost no movement. Swipes are 200ms+. The combination catches all taps and rejects everything else.
 
+A 3- or 4-finger vertical swipe is recognized separately: it must move at least 8% of the trackpad height, be clearly more vertical than horizontal, and take 10ms–3s from the start of movement. Holding still before swiping does not count toward the swipe duration. Other swipes are left alone.
+
 | Gesture | Result |
 |---|---|
-| Quick 3/4/5-finger tap | ✅ Fires the configured action |
-| Multi-finger swipe | ❌ Ignored — passes through to macOS |
+| Quick 3/4/5-finger tap | ✅ Fires the configured tap action |
+| 3F vertical swipe up/down | ✅ Fires the configured `3F ↕` action (when enabled) |
+| 4F vertical swipe up/down | ✅ Fires the configured `4F ↕` action (when enabled) |
+| Slow vertical swipe | ✅ Recognized (movement duration is measured separately) |
+| Other multi-finger swipes | ❌ Ignored — passes through to macOS |
 | Multi-finger pinch | ❌ Ignored — passes through to macOS |
 | Long press | ❌ Ignored (exceeds tap duration) |
 
@@ -114,50 +137,17 @@ For manual setup on older systems:
 
 ## Configuration
 
-Click the trackpad icon in the menu bar. You'll see three independently configurable gesture sections:
+Click the trackpad icon in the menu bar. The tabs are **3F**, **3F↕**, **4F**, **4F↕**, and **5F**:
 
-![MacGesture Popover](screenshot.png)
-
-```
-┌─────────────────────────────┐
-│ MacGesture                  │
-│   3F → Middle Click         │
-│   4F → Off                  │
-│   5F → Off                  │
-├─────────────────────────────┤
-│ ☑ Enabled                   │
-├─────────────────────────────┤
-│ 3-FINGER TAP  Off           │
-│   Disabled (Off)       ●    │
-│   Mouse                     │
-│     Middle Click             │
-│     Right Click              │
-│   Browser                   │
-│     Close Tab  (⌘W)         │
-│     ...                     │
-├─────────────────────────────┤
-│ 4-FINGER TAP  Middle Click  │
-│   ...                       │
-├─────────────────────────────┤
-│ 5-FINGER TAP  Off           │
-│   ...                       │
-├─────────────────────────────┤
-│ Tap Duration (max)     ▸    │
-│ Movement Tolerance     ▸    │
-├─────────────────────────────┤
-│ Test 4-Finger Action (2s)   │
-│ Restart Touch Detection     │
-│ ☑ Open at Login             │
-│ Debug Logging               │
-├─────────────────────────────┤
-│ Version 3.0                 │
-│ Quit MacGesture             │
-└─────────────────────────────┘
-```
+- **3F / 4F / 5F** — choose a tap slot (`1T`, `2T`, `3T`), then pick its action.
+- **3F↕ / 4F↕** — choose `↑ Up` or `↓ Down`, then pick its action.
+- Each finger section has its own master switch.
+- **Block Scrolling During 3F/4F Swipe** drops trackpad scroll events while 3/4 fingers are down.
+- The same panel also contains tap duration, movement tolerance, multi-tap window, Open at Login, Debug Logging, and Accessibility status.
 
 ### Custom Keyboard Shortcuts
 
-Assign **any keyboard shortcut** to 3, 4, or 5 finger taps. In the popover, select "Custom Keyboard Shortcut" for the desired gesture, then click **Click to record shortcut...** and press your key combo (⌘⇧S, ⌥F4, ⌃Space, etc.). Each finger count has its own shortcut — e.g. 3 fingers could trigger ⌘C while 4 fingers triggers ⌘⇧T.
+Assign **any keyboard shortcut** to 3, 4, or 5 finger taps, or to any 3F/4F swipe direction. In the popover, select "Custom Keyboard Shortcut" for the desired slot, then click **Click to record shortcut...** and press your key combo (⌘⇧S, ⌥F4, ⌃Space, etc.). Every slot and swipe direction has its own shortcut.
 
 ### Tap Duration & Movement Tolerance
 
@@ -200,27 +190,33 @@ Mac Gesture loads Apple's private `MultitouchSupport.framework` via `dlopen`. Th
 ```
 When 3+ fingers land:
   → Record start time, finger count, centroid position
-  → Track peak finger count + centroid drift each frame
+  → Track peak finger count + centroid movement each frame
 
-When all fingers lift:
-  → Determine gesture type from peak finger count (3, 4, or 5)
-  → Look up the action for that finger count
+When the first finger lifts:
+  → Check for a 3- or 4-finger vertical swipe:
+     • peak fingers == exactly 3 or 4
+     • movement duration between 10ms and 3s
+     • vertical movement ≥ 8% of trackpad height
+     • vertical movement ≥ 1.5× horizontal movement
 
-  ✅ Fire action if ALL:
-     • duration > 20ms             (not phantom)
-     • duration < threshold         (default 120ms)
-     • peak fingers == exactly 3/4/5 (no "passing through" counts)
-     • centroid drift < tolerance    (default 3mm)
+  → Otherwise check for a tap:
+     • duration > 20ms
+     • duration < threshold (default 120ms)
+     • peak fingers == exactly 3/4/5
+     • centroid drift < tolerance (default 3mm)
      • an action is configured for that finger count
 
+  ✅ Fire the matching swipe/tap action
   ❌ Reject otherwise → gesture passes through to macOS
 ```
 
 ### Why It Doesn't Conflict with macOS Gestures
 
-System gestures (swipes, pinches, Mission Control) all involve sustained finger movement over 200ms+. Mac Gesture only fires on sub-120ms taps with <3mm drift. The two never overlap.
+Tap detection only fires on sub-120ms touches with <3mm of drift. The 3/4-finger swipe detector requires deliberate vertical movement, so it cannot fire from a tap. Vertical swipes from 5 fingers are ignored.
 
-For 3-finger gestures specifically: if you use 3-finger drag in macOS, it involves holding fingers down and moving — which exceeds both the duration and movement thresholds. Quick 3-finger taps are distinct from drags.
+macOS still receives every touch independently. For a clean `3F ↕` gesture, disable native 3-finger **Mission Control** and **App Exposé** in **System Settings → Trackpad → More Gestures**. For `4F ↕`, disable any native 4-finger vertical gesture. You can keep 3-finger horizontal swipe between spaces.
+
+With scroll blocking enabled, MacGesture uses a HID-level scroll event tap to drop **continuous trackpad scroll events** while 3/4 fingers are down. A 30ms pre-roll guard catches the first events of a very fast swipe, and a momentum guard drops the inertial scroll that follows a fast 3F/4F swipe. Two-finger scrolling starts after that tiny delay, so it still works normally; starting a new two-finger gesture clears the old momentum guard. Mouse-wheel events are unaffected. If several fingers rest on the trackpad during a two-finger scroll, scrolling pauses until enough fingers lift.
 
 ---
 
@@ -243,6 +239,14 @@ Enable **Debug Logging** from the menu:
 
 👆 5-finger touch started at (0.500, 0.500)
 ❌ Rejected 5F: 245ms, moved 0.0031 — duration(245ms)
+
+👆 4-finger touch started at (0.500, 0.400)
+👋 4-FINGER SWIPE UP! 310ms, dx 0.0120, dy 0.2310
+➡️ 4F Swipe Up → New Tab  (⌘T)
+
+👆 3-finger touch started at (0.480, 0.450)
+👋 3-FINGER SWIPE DOWN! total 1680ms, move 620ms, dx 0.0080, dy -0.2050
+➡️ 3F Swipe Down → App Exposé
 ```
 
 ---
@@ -266,9 +270,15 @@ xattr -cr /Applications/MacGesture.app
 - If needed, increase **Tap Duration** to give yourself more time
 - Or disable 3-finger tap and use only 4/5-finger gestures
 
-### Swipes also trigger
-- Decrease **Tap Duration** to 80–100ms
-- Decrease **Movement Tolerance** to Strict (1.5mm)
+### 3/4-finger swipes trigger when I don't want them
+- Open **3F ↕** or **4F ↕** and turn off its master switch
+- Or set the unwanted direction to **Disabled (Off)**
+- The detector requires a deliberate vertical movement of at least 8% of the trackpad height
+- Turn off **Block Scrolling During 3F/4F Swipe** if extra resting fingers pause two-finger scrolling
+
+### 3-finger swipe opens Mission Control by itself
+- macOS is still handling native 3-finger Mission Control/App Exposé
+- Set both to **Off** in **System Settings → Trackpad → More Gestures**, then let `3F ↕` handle them
 
 ### Some finger counts work but not others
 - Check the menu — each gesture is configured independently
@@ -292,10 +302,12 @@ To publish a new version: bump version in `Info.plist`, push to `main`.
 ```
 mac-gesture/
 ├── .github/workflows/release.yml   # CI: auto-release on push
-├── Sources/main.swift               # Complete app (~760 lines)
+├── Sources/main.swift               # Complete app
 ├── Info.plist                       # Bundle metadata + version
 ├── icon.svg                         # App icon
-├── build.sh                         # Compile + bundle
+├── build.sh                         # Compile + bundle + sign
+├── setup-signing.sh                 # One-time stable signing identity
+├── install.sh                       # Build + install + relaunch
 ├── release.sh                       # Build + DMG
 ├── package_dmg.sh                   # DMG packaging
 ├── generate_icon.sh                 # SVG → .icns
@@ -314,7 +326,6 @@ Single Swift file. No Xcode project. No dependencies.
 Ideas:
 
 - **More actions** — screenshot, do not disturb, volume mute, lock screen
-- **Double-tap** — two quick taps for a different action
 - **Per-gesture duration/movement** — separate thresholds for 3/4/5-finger taps
 - **SwiftUI settings window**
 
@@ -323,3 +334,6 @@ Ideas:
 ## License
 
 [MIT](LICENSE)
+
+- Original MacGesture codebase: © 2026 Mac Gesture Contributors
+- Multi-tap extension and v4.2.0–v4.5.2 modifications: © 2026 Urcydo and DeepSeek V4.1 Flash (running on the OpenCode harness)
