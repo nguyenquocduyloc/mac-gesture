@@ -1057,22 +1057,55 @@ func isHttpURL(_ url: URL) -> Bool {
     return !(url.host ?? "").isEmpty
 }
 
-func simulateCommandShiftClick(at cgPoint: CGPoint) {
+/// ⌘⇧-click opens a foreground tab; ⌘-click opens a background tab.
+/// Both Chrome and Safari were verified to follow these conventions.
+func simulateLinkClick(at cgPoint: CGPoint) {
+    let flags: CGEventFlags = openLinksInBackground
+        ? [.maskCommand]
+        : [.maskCommand, .maskShift]
     guard let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
                               mouseCursorPosition: cgPoint, mouseButton: .left),
           let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
                             mouseCursorPosition: cgPoint, mouseButton: .left) else { return }
-    down.flags = [.maskCommand, .maskShift]
-    up.flags = [.maskCommand, .maskShift]
+    down.flags = flags
+    up.flags = flags
     down.setIntegerValueField(.mouseEventClickState, value: 1)
     up.setIntegerValueField(.mouseEventClickState, value: 1)
     down.post(tap: .cghidEventTap)
     usleep(15_000)
     up.post(tap: .cghidEventTap)
-    if debugMode { print("🔗 ⌘⇧-click at (\(Int(cgPoint.x)), \(Int(cgPoint.y)))") }
+    if debugMode {
+        print("🔗 \(openLinksInBackground ? "⌘" : "⌘⇧")-click at (\(Int(cgPoint.x)), \(Int(cgPoint.y)))")
+    }
 }
 
 func openWebURL(_ url: URL, in app: NSRunningApplication, fallbackPoint: CGPoint) {
+    if openLinksInBackground {
+        if isBrowserApplication(app) {
+            // NSWorkspace always activates the new tab, even with
+            // activates = false. A real ⌘-click is the reliable way to keep
+            // the current tab active in Chrome and Safari.
+            simulateLinkClick(at: fallbackPoint)
+            if debugMode { print("🔗 Opened \(url.absoluteString) in background tab") }
+        } else {
+            // The cursor is in another app, so there is no link to click.
+            // LaunchServices still activates the default browser for a URL
+            // open even with activates = false, so restore the old frontmost
+            // app as soon as the open completes.
+            let previousApp = NSWorkspace.shared.frontmostApplication
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = false
+            NSWorkspace.shared.open(url, configuration: configuration) { _, error in
+                if let error = error, debugMode {
+                    print("🔗 Open failed: \(error.localizedDescription)")
+                }
+                DispatchQueue.main.async { previousApp?.activate() }
+            }
+            if debugMode { print("🔗 Opened \(url.absoluteString) in default browser (background)") }
+        }
+        return
+    }
+
     if isBrowserApplication(app), let appURL = app.bundleURL {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
@@ -1080,7 +1113,7 @@ func openWebURL(_ url: URL, in app: NSRunningApplication, fallbackPoint: CGPoint
             if let error = error {
                 if debugMode { print("🔗 Open failed: \(error.localizedDescription)") }
                 DispatchQueue.main.async {
-                    simulateCommandShiftClick(at: fallbackPoint)
+                    simulateLinkClick(at: fallbackPoint)
                 }
             } else if debugMode {
                 print("🔗 Opened \(url.absoluteString) in \(app.localizedName ?? "browser")")
@@ -1122,8 +1155,8 @@ func openLinkUnderCursor(at point: CGPoint) {
     }
 
     guard let url = link.url else {
-        if debugMode { print("🔗 Link: URL unavailable, using ⌘⇧-click") }
-        simulateCommandShiftClick(at: point)
+        if debugMode { print("🔗 Link: URL unavailable, using modifier-click") }
+        simulateLinkClick(at: point)
         return
     }
 
@@ -1131,8 +1164,8 @@ func openLinkUnderCursor(at point: CGPoint) {
         openWebURL(url, in: frontApp, fallbackPoint: point)
     } else if url.scheme == nil {
         // Relative URL: let the page resolve it with a real click.
-        if debugMode { print("🔗 Link: relative URL, using ⌘⇧-click") }
-        simulateCommandShiftClick(at: point)
+        if debugMode { print("🔗 Link: relative URL, using modifier-click") }
+        simulateLinkClick(at: point)
     } else if debugMode {
         print("🔗 Link: unsupported scheme \(url.scheme ?? "none")")
     }
@@ -1413,6 +1446,7 @@ let minTapDuration: TimeInterval = 0.02
 var maxMovement: Float = 0.03
 var multiTapWindow: TimeInterval = 0.35
 var blockScrollDuringSwipe = true
+var openLinksInBackground = false
 
 #if GLOBAL_MODE
 let restrictFourFingerToBrowsers = false
@@ -1523,6 +1557,7 @@ let kEnabled = "isEnabled"
 let kMaxMovement = "maxMovement"
 let kMultiTapWindow = "multiTapWindow"
 let kBlockScrollDuringSwipe = "blockScrollDuringSwipe"
+let kOpenLinksInBackground = "openLinksInBackground"
 let kConfigVersion = "sequenceConfigVersion"
 let kSequenceConfigVersion = 2
 
@@ -1572,6 +1607,9 @@ func loadPreferences() {
     }
     if defaults.object(forKey: kBlockScrollDuringSwipe) != nil {
         blockScrollDuringSwipe = defaults.bool(forKey: kBlockScrollDuringSwipe)
+    }
+    if defaults.object(forKey: kOpenLinksInBackground) != nil {
+        openLinksInBackground = defaults.bool(forKey: kOpenLinksInBackground)
     }
 
     let storedVersion = defaults.integer(forKey: kConfigVersion)
@@ -1744,6 +1782,7 @@ func savePreferences() {
     defaults.set(Double(maxMovement), forKey: kMaxMovement)
     defaults.set(multiTapWindow, forKey: kMultiTapWindow)
     defaults.set(blockScrollDuringSwipe, forKey: kBlockScrollDuringSwipe)
+    defaults.set(openLinksInBackground, forKey: kOpenLinksInBackground)
     defaults.set(kSequenceConfigVersion, forKey: kConfigVersion)
 }
 
@@ -2305,6 +2344,14 @@ class GesturePopoverVC: NSViewController {
         scrollBlockBtn.target = appDelegate
         scrollBlockBtn.frame.origin = CGPoint(x: padH, y: y)
         view.addSubview(scrollBlockBtn)
+        y += 22
+
+        let backgroundLinkBtn = makeCheckbox("Open Links in Background Tab",
+                                             checked: openLinksInBackground,
+                                             action: #selector(appDelegate?.toggleOpenLinksInBackground(_:)))
+        backgroundLinkBtn.target = appDelegate
+        backgroundLinkBtn.frame.origin = CGPoint(x: padH, y: y)
+        view.addSubview(backgroundLinkBtn)
         y += 22
 
         sep(&y)
@@ -3038,6 +3085,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         refreshScrollSuppressionConfig()
         savePreferences()
         print("🛡️ Scroll blocking during 3F/4F swipes → \(blockScrollDuringSwipe ? "ON" : "OFF")")
+    }
+
+    @objc func toggleOpenLinksInBackground(_ sender: NSButton) {
+        openLinksInBackground = (sender.state == .on)
+        savePreferences()
+        print("🔗 Open links in background tab → \(openLinksInBackground ? "ON" : "OFF")")
     }
 
     @objc func toggleDebug(_ sender: NSButton) {

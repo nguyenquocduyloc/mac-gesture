@@ -66,7 +66,7 @@ Each tap slot and each 3/4-finger swipe direction can be mapped to any of these:
 | Category | Actions |
 |---|---|
 | **Mouse** | Middle Click · Right Click |
-| **Web** | Search Google / Open Link — search the selected text, or open the link under the cursor in a new tab |
+| **Web** | Search Google / Open Link — search the selected text, or open the link under the cursor in a new tab. Enable **Open Links in Background Tab** in Settings to keep the current tab active instead of switching to the new one. |
 | **Browser** | Close Tab `⌘W` · New Tab `⌘T` · Reopen Closed Tab `⇧⌘T` · Refresh `⌘R` |
 | **Edit** | Copy `⌘C` · Paste `⌘V` · Undo `⌘Z` |
 | **System** | Mission Control · App Exposé · Launchpad · Spotlight `⌘Space` |
