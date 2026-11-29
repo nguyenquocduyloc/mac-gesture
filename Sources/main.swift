@@ -776,6 +776,60 @@ func runLinkSelfTest() -> Bool {
     return failures == 0
 }
 
+func runMouseScrollInversionSelfTest() -> Bool {
+    var failures = 0
+
+    func check(_ condition: Bool, _ name: String) {
+        if condition {
+            print("  ✅ \(name)")
+        } else {
+            failures += 1
+            print("  ❌ \(name)")
+        }
+    }
+
+    check(shouldInvertMouseScroll(isContinuous: false, userToggle: true,
+                                  masterEnabled: true, systemNaturalEnabled: true),
+          "physical wheel inverts with natural scrolling on")
+    check(!shouldInvertMouseScroll(isContinuous: true, userToggle: true,
+                                   masterEnabled: true, systemNaturalEnabled: true),
+          "trackpad (continuous) is never inverted")
+    check(!shouldInvertMouseScroll(isContinuous: false, userToggle: true,
+                                   masterEnabled: true, systemNaturalEnabled: false),
+          "no inversion while macOS natural scrolling is off")
+    check(!shouldInvertMouseScroll(isContinuous: false, userToggle: false,
+                                   masterEnabled: true, systemNaturalEnabled: true),
+          "no inversion while the toggle is off")
+    check(!shouldInvertMouseScroll(isContinuous: false, userToggle: true,
+                                   masterEnabled: false, systemNaturalEnabled: true),
+          "master disabled stops inversion")
+
+    if let ev = CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
+                        wheelCount: 2, wheel1: 30, wheel2: -40, wheel3: 0) {
+        let a1 = ev.getIntegerValueField(.scrollWheelEventDeltaAxis1)
+        let a2 = ev.getIntegerValueField(.scrollWheelEventDeltaAxis2)
+        let p1 = ev.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
+        let p2 = ev.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)
+        let f1 = ev.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
+        let f2 = ev.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2)
+        invertScrollWheelDeltas(ev)
+        check(ev.getIntegerValueField(.scrollWheelEventDeltaAxis1) == -a1 &&
+              ev.getIntegerValueField(.scrollWheelEventDeltaAxis2) == -a2 &&
+              ev.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == -p1 &&
+              ev.getIntegerValueField(.scrollWheelEventPointDeltaAxis2) == -p2 &&
+              ev.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1) == -f1 &&
+              ev.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2) == -f2,
+              "all six delta fields are negated exactly")
+    }
+
+    if failures == 0 {
+        print("✅ Mouse scroll inversion self-test passed")
+    } else {
+        print("❌ Mouse scroll inversion self-test failed (\(failures) failure(s))")
+    }
+    return failures == 0
+}
+
 func formatShortcut(keyCode: Int, modifiers: CGEventFlags) -> String {
     var parts: [String] = []
     if modifiers.contains(.maskControl)   { parts.append("⌃") }
@@ -1447,6 +1501,8 @@ var maxMovement: Float = 0.03
 var multiTapWindow: TimeInterval = 0.35
 var blockScrollDuringSwipe = true
 var openLinksInBackground = false
+var invertMouseScrolling = false
+var systemNaturalScrollingEnabled = false
 
 #if GLOBAL_MODE
 let restrictFourFingerToBrowsers = false
@@ -1558,6 +1614,8 @@ let kMaxMovement = "maxMovement"
 let kMultiTapWindow = "multiTapWindow"
 let kBlockScrollDuringSwipe = "blockScrollDuringSwipe"
 let kOpenLinksInBackground = "openLinksInBackground"
+let kInvertMouseScrolling = "invertMouseScrolling"
+let kSystemNaturalScrolling = "com.apple.swipescrolldirection"
 let kConfigVersion = "sequenceConfigVersion"
 let kSequenceConfigVersion = 2
 
@@ -1610,6 +1668,9 @@ func loadPreferences() {
     }
     if defaults.object(forKey: kOpenLinksInBackground) != nil {
         openLinksInBackground = defaults.bool(forKey: kOpenLinksInBackground)
+    }
+    if defaults.object(forKey: kInvertMouseScrolling) != nil {
+        invertMouseScrolling = defaults.bool(forKey: kInvertMouseScrolling)
     }
 
     let storedVersion = defaults.integer(forKey: kConfigVersion)
@@ -1746,6 +1807,7 @@ func loadPreferences() {
 
     defaults.set(kSequenceConfigVersion, forKey: kConfigVersion)
     savePreferences()
+    refreshSystemNaturalScrolling()
     refreshScrollSuppressionConfig()
 }
 
@@ -1783,6 +1845,7 @@ func savePreferences() {
     defaults.set(multiTapWindow, forKey: kMultiTapWindow)
     defaults.set(blockScrollDuringSwipe, forKey: kBlockScrollDuringSwipe)
     defaults.set(openLinksInBackground, forKey: kOpenLinksInBackground)
+    defaults.set(invertMouseScrolling, forKey: kInvertMouseScrolling)
     defaults.set(kSequenceConfigVersion, forKey: kConfigVersion)
 }
 
@@ -1794,6 +1857,45 @@ func refreshScrollSuppressionConfig() {
     let counts = Set([3, 4].filter { isSwipeActive(fingerCount: $0) })
     scrollSuppression.configure(blockingEnabled: isEnabled && blockScrollDuringSwipe,
                                 enabledFingerCounts: counts)
+}
+
+/// macOS stores the shared trackpad/mouse "Natural scrolling" switch here.
+func refreshSystemNaturalScrolling() {
+    systemNaturalScrollingEnabled = defaults.bool(forKey: kSystemNaturalScrolling)
+}
+
+/// Pure decision helper so every combination can be covered by --selftest.
+/// Only a physical wheel mouse is inverted, and only while macOS Natural
+/// Scrolling is on (otherwise the mouse is already behaving traditionally).
+func shouldInvertMouseScroll(isContinuous: Bool,
+                             userToggle: Bool,
+                             masterEnabled: Bool,
+                             systemNaturalEnabled: Bool) -> Bool {
+    return !isContinuous && userToggle && masterEnabled && systemNaturalEnabled
+}
+
+/// Negate every scroll delta field an app might read. Axis3 is documented as
+/// unused in CGEventTypes.h, so it is deliberately left alone, as are all
+/// non-delta fields (isContinuous, phase, momentum, location, ...).
+func invertScrollWheelDeltas(_ event: CGEvent) {
+    // Capture every original first. Writing DeltaAxis1/2 makes CoreGraphics
+    // recompute PointDelta/FixedPtDelta from the new line value, so reading
+    // those fields later would return an already-negated (and rescaled)
+    // number — negating it again would leave it pointing the wrong way.
+    let a1 = event.getIntegerValueField(.scrollWheelEventDeltaAxis1)
+    let a2 = event.getIntegerValueField(.scrollWheelEventDeltaAxis2)
+    let p1 = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
+    let p2 = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)
+    let f1 = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
+    let f2 = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2)
+
+    event.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: -a1)
+    event.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: -a2)
+    // Override the cascade with the original magnitudes, flipped.
+    event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: -p1)
+    event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: -p2)
+    event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: -f1)
+    event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: -f2)
 }
 
 let scrollEventTapCallback: CGEventTapCallBack = { _, type, event, _ in
@@ -1814,6 +1916,12 @@ let scrollEventTapCallback: CGEventTapCallBack = { _, type, event, _ in
         if momentumPhase != 0 && scrollSuppression.shouldSuppressMomentum {
             return nil
         }
+    }
+    if shouldInvertMouseScroll(isContinuous: isContinuous,
+                               userToggle: invertMouseScrolling,
+                               masterEnabled: isEnabled,
+                               systemNaturalEnabled: systemNaturalScrollingEnabled) {
+        invertScrollWheelDeltas(event)
     }
     return Unmanaged.passUnretained(event)
 }
@@ -2352,6 +2460,14 @@ class GesturePopoverVC: NSViewController {
         backgroundLinkBtn.target = appDelegate
         backgroundLinkBtn.frame.origin = CGPoint(x: padH, y: y)
         view.addSubview(backgroundLinkBtn)
+        y += 22
+
+        let invertMouseBtn = makeCheckbox("Invert Mouse Scrolling",
+                                          checked: invertMouseScrolling,
+                                          action: #selector(appDelegate?.toggleInvertMouseScrolling(_:)))
+        invertMouseBtn.target = appDelegate
+        invertMouseBtn.frame.origin = CGPoint(x: padH, y: y)
+        view.addSubview(invertMouseBtn)
         y += 22
 
         sep(&y)
@@ -2974,6 +3090,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Periodic accessibility re-check (every 5s) — auto-restart monitoring when granted
         accessibilityTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { _ in
+            refreshSystemNaturalScrolling()
             let nowGranted = isAccessibilityGranted()
             if nowGranted && registeredDevices.isEmpty {
                 print("✅ Accessibility just granted — starting touch monitoring")
@@ -3054,6 +3171,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             // Rebuild UI first, then assign a fresh VC so the popover
             // picks up the new preferredContentSize cleanly every time.
+            refreshSystemNaturalScrolling()
             popoverVC = GesturePopoverVC()
             popoverVC.appDelegate = self
             popover.contentViewController = popoverVC
@@ -3091,6 +3209,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         openLinksInBackground = (sender.state == .on)
         savePreferences()
         print("🔗 Open links in background tab → \(openLinksInBackground ? "ON" : "OFF")")
+    }
+
+    @objc func toggleInvertMouseScrolling(_ sender: NSButton) {
+        invertMouseScrolling = (sender.state == .on)
+        refreshSystemNaturalScrolling()
+        savePreferences()
+        print("🖱️ Invert mouse scrolling → \(invertMouseScrolling ? "ON" : "OFF") (system natural: \(systemNaturalScrollingEnabled))")
     }
 
     @objc func toggleDebug(_ sender: NSButton) {
@@ -3144,7 +3269,9 @@ if CommandLine.arguments.contains("--selftest") {
     let swipeOK = runSwipeSelfTest()
     print("")
     let linkOK = runLinkSelfTest()
-    exit(multiTapOK && swipeOK && linkOK ? 0 : 1)
+    print("")
+    let scrollOK = runMouseScrollInversionSelfTest()
+    exit(multiTapOK && swipeOK && linkOK && scrollOK ? 0 : 1)
 }
 
 let app = NSApplication.shared

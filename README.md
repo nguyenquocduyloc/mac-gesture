@@ -36,9 +36,11 @@ Version 4.3 added **4-finger vertical swipes**. Version 4.4 added **3-finger ver
 
 Version 4.5 added slow-swipe support and optional **scroll blocking**: while 3 or 4 fingers are down, MacGesture can drop trackpad scroll events so a slow vertical swipe reaches Mission Control/App Exposé without scrolling the page first.
 
-Version 4.5.1 tightened the initial guard: the HID-level scroll tap plus a 30ms pre-roll catch scroll events from a very fast swipe. Version 4.5.2 also blocks the inertial **momentum scroll** that arrives after a fast swipe and lowers the minimum recognized movement duration to 10ms so one-frame flicks still register.
+Version 4.5.1 tightened the initial guard: the HID-level scroll tap plus a 30ms pre-roll catch scroll events from a very fast swipe. Version 4.5.2 also blocks the inertial **momentum scroll** that arrives after a fast swipe and lowers the minimum recognized movement duration to 10ms so one-frame flicks still register. Version 4.5.3 added **Invert Mouse Scrolling**: with macOS Natural Scrolling on, only physical mouse-wheel events are reversed so the trackpad keeps its natural feel.
 
 All your existing pinch and drag gestures continue working. Swipes other than the configured 3/4-finger vertical gestures still pass through to macOS.
+
+**Invert Mouse Scrolling** (Settings, off by default): with macOS Natural Scrolling enabled, only a physical mouse wheel is reversed, so the trackpad keeps its natural feel while the mouse scrolls the traditional way. It has no effect while Natural Scrolling is disabled or while MacGesture is disabled.
 
 Swipe actions trigger after the gesture finishes; they do not track your fingers frame-by-frame like a native trackpad gesture. Mission Control and App Exposé still use the standard macOS opening animation.
 
@@ -336,4 +338,4 @@ Ideas:
 [MIT](LICENSE)
 
 - Original MacGesture codebase: © 2026 Mac Gesture Contributors
-- Multi-tap extension and v4.2.0–v4.5.2 modifications: © 2026 Urcydo and DeepSeek V4.1 Flash (running on the OpenCode harness)
+- Multi-tap extension and v4.2.0–v4.5.3 modifications: © 2026 Urcydo and DeepSeek V4.1 Flash (running on the OpenCode harness)
